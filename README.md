@@ -1,4 +1,4 @@
-# Home Agent Skills
+# Agent Skills
 
 Portable copy of the custom skills from `~/.agents/skills`.
 
@@ -33,4 +33,3 @@ From this repo:
 rsync -a --delete --exclude omarchy ~/.agents/skills/ ./skills/
 git status
 ```
-
