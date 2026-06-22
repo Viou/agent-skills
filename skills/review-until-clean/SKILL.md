@@ -7,19 +7,6 @@ description: Iteratively runs three independent Thermos review agents and advers
 Drive a bounded review-remediation loop over a scoped branch, PR, or diff. Each cycle runs three independent agents that each use `thermos` to find issues, treats every finding as an adversarial-review claim, fixes only validated claims through `address-adversarial-review`, verifies the fixes, and repeats until a fresh three-agent Thermos pass finds no actionable issues.
 </objective>
 
-<communication>
-Use the `caveman` skill for internal loop control and user-facing output unless the user explicitly asks for normal mode.
-
-Apply caveman compression to:
-
-- Subagent prompts and review instructions.
-- Cycle ledgers, finding synthesis, and claim lists.
-- Adversarial-review handoff notes.
-- Verification notes and final output.
-
-Keep exact code, commands, errors, file paths, and quoted findings uncompressed.
-</communication>
-
 <quick_start>
 Use this skill with `/goal` for prompts like:
 
@@ -27,14 +14,7 @@ Use this skill with `/goal` for prompts like:
 /goal Use $review-until-clean on the current branch. Loop three independent $thermos agents and $address-adversarial-review until no issues are found, max 10 cycles.
 ```
 
-Default loop policy:
-
-1. Run three independent agents that each use `thermos` on the current diff or explicit scope.
-2. If all Thermos agents report no findings, run one final verification check and stop.
-3. If any Thermos agent reports findings, synthesize and feed them into `address-adversarial-review`.
-4. Implement agreed and partially agreed fixes only.
-5. Verify the fixes.
-6. Repeat from step 1 against the updated diff.
+Default loop: run three independent Thermos agents, validate actionable findings through `address-adversarial-review`, fix agreed or partially agreed claims, verify, and repeat against the updated diff until clean or blocked.
    </quick_start>
 
 <loop_policy>
@@ -59,7 +39,9 @@ Default loop policy:
 <subagent_guidance>
 Use subagents when available because this skill is explicitly intended for delegated review work.
 
-For Rails applications, include the imported 37signals Rails skills in the review context:
+Load only the domain skills relevant to the changed files, user request, or prior findings, and pass them to reviewers as lenses rather than permission for broad refactors. Any domain-skill finding must be grounded in the changed code and must still pass adversarial-review validation before it is fixed.
+
+For Rails applications, include the imported 37signals Rails skills when their domains apply:
 
 - Always apply `rails-best-practices-core` as the Rails baseline for architecture, naming, routing, authorization, maintainability, and Rails convention checks.
 - Add `rails-security-multitenancy` when the diff touches authentication, authorization, tenant/account scoping, public endpoints, webhooks, file/network input, or data exposure risks.
@@ -68,8 +50,6 @@ For Rails applications, include the imported 37signals Rails skills in the revie
 - Add `rails-migrations` when the diff touches schema, indexes, constraints, data migrations, or backfills.
 - Add `rails-jobs` when the diff touches Active Job, queues, retries, recurring work, or asynchronous orchestration.
 - Add `rails-webhooks` when the diff touches inbound or outbound webhook endpoints, delivery, retries, signing, observability, or admin tooling.
-
-When passing context to reviewers, name the Rails skills that apply and tell reviewers to use them as review lenses, not as permission for broad refactors. Any Rails-skill finding must still be grounded in the changed code and must still pass adversarial-review validation before it is fixed.
 
 For each Thermos cycle, run three independent review subagents. Each subagent must use the `thermos` skill end-to-end, including its paired correctness/security and code-quality review passes, before returning findings.
 
@@ -85,14 +65,10 @@ Pass all three Thermos agents the same scope:
 - Relevant full changed files and call sites.
 - User intent, constraints, and previous cycle fixes.
 - The instruction to report only actionable findings grounded in changed code.
-- The instruction to use `caveman` for internal notes, findings, and summaries while preserving exact code, paths, commands, and error text.
 
 After all three Thermos agents return:
 
-1. Synthesize and dedupe findings.
-2. Discard unsupported, cosmetic, or pre-existing untouched-code issues.
-3. Convert remaining findings into numbered adversarial-review claims.
-4. Use `address-adversarial-review` to validate each claim before fixing it.
+Synthesize and dedupe findings, discard unsupported or out-of-scope issues, then convert remaining findings into numbered adversarial-review claims.
 
 If subagents are unavailable, perform three separate Thermos reviews sequentially and keep their notes separate until synthesis.
 </subagent_guidance>
@@ -105,10 +81,10 @@ If subagents are unavailable, perform three separate Thermos reviews sequentiall
 
 2. **Run Thermos cycle**
    - Apply the `thermos` skill to the current scope.
-   - For Rails scopes, read and apply `rails-best-practices-core`; read any additional Rails skills whose domains match the changed files or prior findings.
-   - Include the active Rails skill list in the Thermos reviewer prompt/context.
+   - Read and apply domain skills whose domains match the changed files or prior findings.
+   - Include the active domain skill list in the Thermos reviewer prompt/context.
    - Use three independent Thermos subagents when available.
-   - Produce a findings-first synthesis with severity, file/line evidence, and residual uncertainty.
+   - Synthesize only actionable, evidence-backed findings from changed code.
 
 3. **Decide whether to stop**
    - If all three Thermos agents report no actionable findings, run final verification and stop.
@@ -116,16 +92,12 @@ If subagents are unavailable, perform three separate Thermos reviews sequentiall
    - If findings need user decisions, ask for those decisions before editing.
 
 4. **Convert findings to adversarial claims**
-   - Number each actionable finding as a claim.
-   - Include alleged problem, affected area, suggested fix if any, evidence, and risk.
-   - Preserve severity, but verify the claim independently before implementing.
+   - Number each actionable finding as a claim with alleged problem, affected area, evidence, and risk.
 
 5. **Address claims**
    - Apply `address-adversarial-review`.
-   - For Rails claims, validate the claim against the active Rails skills and the repo's local conventions before deciding whether to fix it.
-   - Mark every claim as agreed, partially agreed, disagreed, or needs user decision.
-   - Fix agreed and partially agreed claims with the smallest maintainable change.
-   - Do not fix disagreed claims.
+   - Validate claims against the active domain skills and repo conventions.
+   - Fix only claims marked agreed or partially agreed.
 
 6. **Verify current cycle**
    - Run focused tests for behavior touched by the fixes.
