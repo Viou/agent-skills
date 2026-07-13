@@ -53,6 +53,17 @@ For Rails applications, include the imported 37signals Rails skills when their d
 
 For each Thermos cycle, run three independent review subagents. Each subagent must use the `thermos` skill end-to-end, including its paired correctness/security and code-quality review passes, before returning findings.
 
+Map each Thermos agent to an explicit `subagent_type`. Do not use `generalPurpose` or `explore` for review agents — they tend toward unbounded codebase traversal and can loop without converging.
+
+- `thermos-agent-1` → `thermo-nuclear-review-subagent`
+  (correctness, security, authorization, data exposure, regression, devex, feature-gate, workflow risks)
+- `thermos-agent-2` → `thermo-nuclear-code-quality-review-subagent`
+  (structure, maintainability, abstraction quality, branching complexity, file growth, boundary cleanliness, simplification opportunities)
+- `thermos-agent-3` → `thermo-nuclear-review-subagent`
+  (integration risk, edge cases, tests, rollout safety, cross-file interactions)
+
+Agent 3 reuses the correctness/review subagent with a different prompt lens — not a general explorer.
+
 Use three separate agents with distinct review pressure:
 
 - `thermos-agent-1`: correctness, security, authorization, data exposure, regression, devex, feature-gate, and workflow risks.
@@ -61,10 +72,21 @@ Use three separate agents with distinct review pressure:
 
 Pass all three Thermos agents the same scope:
 
-- The current diff or PR patch.
-- Relevant full changed files and call sites.
+- The current diff or PR patch (include `git diff --stat` or the patch inline — do not make agents rediscover scope).
+- Relevant full changed files and call sites only when referenced by the diff.
 - User intent, constraints, and previous cycle fixes.
 - The instruction to report only actionable findings grounded in changed code.
+
+For cycle 2+, also pass:
+
+- Claims fixed, rejected, or marked `needs user decision` in prior cycles.
+- An explicit **do not re-investigate** list for rejected claims.
+
+For `thermos-agent-3` specifically, add prompt bounds:
+
+- Stay within changed files unless the diff directly references a call site.
+- Do not trace full server save/generate paths unless a changed file calls them.
+- Cap exploration at roughly 8 tool calls, then return `CLEAN` or numbered findings.
 
 After all three Thermos agents return:
 
@@ -162,6 +184,7 @@ Remaining:
 - Do not allow code-quality review to become cosmetic nitpicking.
 - Do not hide disagreed claims or recurring findings.
 - Do not revert unrelated user work while iterating.
+- Do not launch Thermos review agents with `generalPurpose` or `explore` subagent types.
   </anti_patterns>
 
 <success_criteria>

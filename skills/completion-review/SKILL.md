@@ -21,7 +21,7 @@ Default flow:
 1. Determine the review scope: current diff, staged changes, branch versus base, PR, explicit files, or the user's named task.
 2. Inspect `git status --short`, the diff, and enough surrounding code to understand behavior.
 3. Map changed files to user-visible outcomes, data/model changes, tests, and operational impact.
-4. Run or inspect relevant verification when feasible.
+4. Gate on testing: resolve and run (or confirm) the project's pre-push checks before calling the work ready.
 5. Produce a completion summary with completed work, verification, tradeoffs, risks, and suggested next steps.
    </quick_start>
 
@@ -56,16 +56,18 @@ Default flow:
    - Do not invent tradeoffs. If no material tradeoffs are visible, say so.
    - Separate acceptable tradeoffs from risks that need follow-up.
 
-5. **Verify**
-   - Prefer focused tests or checks tied to changed behavior.
-   - Use existing project commands and AGENTS.md guidance.
-   - If verification was already run in the conversation, include it with result and recency.
-   - If verification cannot be run, state the concrete reason and residual risk.
+5. **Verify (testing gate)**
+   - Readiness is gated on testing. Do not mark **Ready** unless the project's pre-push checks have passed for the scoped work (or an equivalent run already in this conversation is current and green).
+   - Resolve what to run from the project's pre-push hook. Look in common locations such as `.git/hooks/pre-push`, `.husky/pre-push`, `scripts/pre-push*`, Lefthook/Overcommit/pre-commit config that defines `pre-push`, and any AGENTS.md / README pointer to the same.
+   - Treat that hook (and docs it invokes) as the source of truth for lint, typecheck, test, and related push gates — do not invent a weaker substitute.
+   - Prefer running the same commands the hook runs. If the hook is a thin wrapper, run what it calls.
+   - If verification was already run in the conversation, include command, result, and recency; re-run when the diff changed since then.
+   - If the pre-push hook is missing or cannot be run, state that explicitly, report any focused checks you did run, and cap readiness at **Mostly ready** or **Not ready** (never **Ready**).
 
 6. **Report**
-   - Lead with readiness: ready, mostly ready with caveats, not ready, or unclear.
+   - Lead with readiness: ready, mostly ready with caveats, not ready, or unclear — subject to the testing gate above.
    - Summarize completed work in behavior terms, not just file lists.
-   - Include verification results.
+   - Include verification results, naming the pre-push-derived commands when used.
    - List tradeoffs and residual risks separately.
    - Provide next steps only when they are actionable and tied to observed gaps.
      </workflow>
@@ -76,7 +78,7 @@ Default flow:
 - What persisted data, schema, or migration behavior changed?
 - What services, callbacks, or side effects now behave differently?
 - Are there compatibility or rollout concerns?
-- What tests or checks prove the change works?
+- What pre-push (or equivalent) checks prove the change works, and did they pass?
 - Were important edge cases intentionally deferred?
 - Did the implementation choose simplicity over completeness, or completeness over simplicity?
 - Is any risk created by sequencing, partial state, refunds/payments, permissions, or background work?
@@ -96,8 +98,9 @@ Completed:
 
 Verification:
 
-- [command/check]: [result]
-- [not run]: [reason and risk]
+- pre-push source: [path or "not found"]
+- [command/check from pre-push]: [result]
+- [not run / skipped]: [reason and risk; blocks Ready]
 
 Tradeoffs:
 
@@ -117,7 +120,8 @@ Keep the final summary concise. Use file references only where they clarify evid
 - Do not claim work is complete when the diff only partially supports it.
 - Do not bury unverified assumptions in confident language.
 - Do not inflate minor implementation choices into tradeoffs.
-- Do not run broad or expensive checks when a focused command would prove the changed behavior.
+- Do not mark **Ready** when pre-push testing was skipped, failed, stale relative to the diff, or could not be resolved.
+- Do not invent ad-hoc test commands when the project defines pre-push checks — follow that hook for specifics.
 - Do not use this skill as a substitute for a full security or code-quality review when the user asked for a strict review.
   </anti_patterns>
 
@@ -126,6 +130,7 @@ The skill succeeds when:
 
 - The reviewed scope is explicit.
 - Completed work is described in user-facing or system-behavior terms.
+- Testing is gated on the project's pre-push checks (or an explicit inability to run them is reported and readiness is capped accordingly).
 - Verification is clearly reported.
 - Tradeoffs are real, specific, and separated from residual risks.
 - The user can tell what is done, what remains uncertain, and what should happen next.
