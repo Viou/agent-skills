@@ -4,146 +4,101 @@ description: Iteratively runs three independent Thermos review agents and advers
 ---
 
 <objective>
-Drive a bounded review-remediation loop over a scoped branch, PR, or diff. Each cycle runs three independent agents that each use `thermos` to find issues, treats every finding as an adversarial-review claim, fixes only validated claims through `address-adversarial-review`, verifies the fixes, and repeats until a fresh three-agent Thermos pass finds no actionable issues.
+Drive a bounded review-remediation loop over a scoped branch, PR, or diff. Each cycle applies the `thermos` review methodology through three parallel single-pass reviewer subagents, synthesizes their findings, validates each actionable finding as a claim via `address-adversarial-review`, fixes only validated claims, verifies, and repeats until a fresh three-reviewer pass finds nothing actionable.
+
+Roles are fixed: the orchestrator (you) owns scope, synthesis, claim validation, edits, and verification. Reviewer subagents only review — each runs one rubric pass and returns `CLEAN` or numbered findings. Reviewers never edit code.
 </objective>
 
 <quick_start>
-Use this skill with `/goal` for prompts like:
+Typical invocation with `/goal`:
 
 ```text
-/goal Use $review-until-clean on the current branch. Loop three independent $thermos agents and $address-adversarial-review until no issues are found, max 10 cycles.
+/goal Use $review-until-clean on the current branch, max 10 cycles.
 ```
+</quick_start>
 
-Default loop: run three independent Thermos agents, validate actionable findings through `address-adversarial-review`, fix agreed or partially agreed claims, verify, and repeat against the updated diff until clean or blocked.
-   </quick_start>
+<reviewers>
+Launch all three in parallel each cycle. This table is the single definition of the reviewers; do not redefine their lenses elsewhere.
 
-<loop_policy>
-**Default maximum cycles:** 10 review-remediation cycles unless the user sets a different cap.
+| Reviewer | subagent_type | Lens |
+|---|---|---|
+| correctness | `thermo-nuclear-review-subagent` | Bugs, regressions, security, authorization, data exposure, devex breakage, feature-gate leaks |
+| quality | `thermo-nuclear-code-quality-review-subagent` | Structure, maintainability, abstraction quality, branching complexity, file growth, boundary cleanliness, simplification opportunities |
+| integration | `thermo-nuclear-review-subagent` | Cross-file interactions, edge cases, test coverage, rollout safety |
 
-**Stop cleanly when:**
+Each reviewer runs exactly one rubric pass — `thermos`'s correctness/security rubric (its `REVIEW-RUBRIC.md`) or its code-quality rubric (its `CODE-QUALITY-RUBRIC.md`). Do not instruct a subagent to run `thermos` end-to-end: subagents cannot launch subagents, and pairing the passes plus synthesizing them is the orchestrator's job. Never use `generalPurpose` or `explore` as reviewers; they traverse the codebase without converging.
 
-- A fresh three-agent Thermos pass reports no actionable findings.
-- Verification for the current scope passes or any skipped verification is explicitly justified.
-- No unresolved `needs user decision` claims remain.
+Give every reviewer the same bounds:
 
-**Stop for user input when:**
+- Stay within changed files unless the diff directly references a call site.
+- Report only actionable findings grounded in changed code, with file/line evidence.
+- Return `CLEAN` or numbered findings. If roughly 10 tool calls pass without new evidence, return what you have.
 
-- A claim requires product, policy, UX, or risk tradeoff judgment that cannot be inferred from the repo.
-- The same or equivalent finding recurs after two attempted fixes.
-- Fixing a finding would require broad scope expansion beyond the user's stated target.
-- The cycle cap is reached with remaining actionable issues.
+Pass every reviewer the same scope package:
 
-**Do not treat the loop as permission to refactor broadly.** Every edit must trace back to a specific validated finding from the latest three-agent Thermos pass or a regression introduced by a previous loop fix.
-</loop_policy>
-
-<subagent_guidance>
-Use subagents when available because this skill is explicitly intended for delegated review work.
-
-Load only the domain skills relevant to the changed files, user request, or prior findings, and pass them to reviewers as lenses rather than permission for broad refactors. Any domain-skill finding must be grounded in the changed code and must still pass adversarial-review validation before it is fixed.
-
-For Rails applications, include the imported 37signals Rails skills when their domains apply:
-
-- Always apply `rails-best-practices-core` as the Rails baseline for architecture, naming, routing, authorization, maintainability, and Rails convention checks.
-- Add `rails-security-multitenancy` when the diff touches authentication, authorization, tenant/account scoping, public endpoints, webhooks, file/network input, or data exposure risks.
-- Add `rails-testing` when evaluating or adding tests, fixtures, controller/integration coverage, Turbo assertions, or regression coverage.
-- Add `rails-hotwire-realtime` when the diff touches Turbo Streams/Frames, Stimulus controllers, ActionCable, broadcasts, realtime UI updates, or morph/page-cache behavior.
-- Add `rails-migrations` when the diff touches schema, indexes, constraints, data migrations, or backfills.
-- Add `rails-jobs` when the diff touches Active Job, queues, retries, recurring work, or asynchronous orchestration.
-- Add `rails-webhooks` when the diff touches inbound or outbound webhook endpoints, delivery, retries, signing, observability, or admin tooling.
-
-For each Thermos cycle, run three independent review subagents. Each subagent must use the `thermos` skill end-to-end, including its paired correctness/security and code-quality review passes, before returning findings.
-
-Map each Thermos agent to an explicit `subagent_type`. Do not use `generalPurpose` or `explore` for review agents — they tend toward unbounded codebase traversal and can loop without converging.
-
-- `thermos-agent-1` → `thermo-nuclear-review-subagent`
-  (correctness, security, authorization, data exposure, regression, devex, feature-gate, workflow risks)
-- `thermos-agent-2` → `thermo-nuclear-code-quality-review-subagent`
-  (structure, maintainability, abstraction quality, branching complexity, file growth, boundary cleanliness, simplification opportunities)
-- `thermos-agent-3` → `thermo-nuclear-review-subagent`
-  (integration risk, edge cases, tests, rollout safety, cross-file interactions)
-
-Agent 3 reuses the correctness/review subagent with a different prompt lens — not a general explorer.
-
-Use three separate agents with distinct review pressure:
-
-- `thermos-agent-1`: correctness, security, authorization, data exposure, regression, devex, feature-gate, and workflow risks.
-- `thermos-agent-2`: structure, maintainability, abstraction quality, branching complexity, file growth, boundary cleanliness, and simplification opportunities.
-- `thermos-agent-3`: integration risk, edge cases, tests, rollout safety, cross-file interactions, and missed simplifications.
-
-Pass all three Thermos agents the same scope:
-
-- The current diff or PR patch (include `git diff --stat` or the patch inline — do not make agents rediscover scope).
-- Relevant full changed files and call sites only when referenced by the diff.
-- User intent, constraints, and previous cycle fixes.
-- The instruction to report only actionable findings grounded in changed code.
+- The diff or PR patch inline, plus `git diff --stat`. Reviewers must not rediscover scope.
+- Full contents of changed files; call sites only where the diff references them.
+- User intent, constraints, and the active domain-skill list.
 
 For cycle 2+, also pass:
 
-- Claims fixed, rejected, or marked `needs user decision` in prior cycles.
-- An explicit **do not re-investigate** list for rejected claims.
+- Dispositions from prior cycles: fixed, rejected, needs user decision.
+- An explicit do-not-reinvestigate list for rejected claims.
 
-For `thermos-agent-3` specifically, add prompt bounds:
+If the named subagent types are unavailable, follow the dispatch fallbacks in `thermos` (generic subagents with rubric files pasted in, or sequential self-review), keeping notes separate until synthesis.
+</reviewers>
 
-- Stay within changed files unless the diff directly references a call site.
-- Do not trace full server save/generate paths unless a changed file calls them.
-- Cap exploration at roughly 8 tool calls, then return `CLEAN` or numbered findings.
+<domain_skills>
+Load domain skills that match the changed files and include them in the reviewer scope package as lenses, not as license to refactor. Domain-skill findings must still be grounded in changed code and pass claim validation.
 
-After all three Thermos agents return:
+For Rails applications, always include `rails-best-practices-core`, and add when the diff touches their domain:
 
-Synthesize and dedupe findings, discard unsupported or out-of-scope issues, then convert remaining findings into numbered adversarial-review claims.
+- `rails-security-multitenancy`: authentication, authorization, tenant scoping, public endpoints, data exposure.
+- `rails-testing`: tests, fixtures, coverage changes.
+- `rails-hotwire-realtime`: Turbo, Stimulus, ActionCable, broadcasts.
+- `rails-migrations`: schema, indexes, constraints, backfills.
+- `rails-jobs`: Active Job, queues, retries, recurring work.
+- `rails-webhooks`: inbound or outbound webhooks, delivery, signing.
+</domain_skills>
 
-If subagents are unavailable, perform three separate Thermos reviews sequentially and keep their notes separate until synthesis.
-</subagent_guidance>
+<loop_policy>
+Default cap: 10 cycles unless the user sets another.
+
+Stop cleanly only when all of the following hold:
+
+- A fresh three-reviewer pass run after the last edit reports no actionable findings.
+- Verification for the touched behavior passes, or any skipped verification is explicitly justified.
+- No claims are pending a user decision.
+
+Pause for user input when any of the following occurs:
+
+- A claim requires product, policy, UX, or risk-tradeoff judgment that cannot be inferred from the repo.
+- The same or an equivalent finding recurs after two attempted fixes.
+- A fix would require scope expansion beyond the user's stated target.
+- The cycle cap is reached with actionable issues remaining.
+
+Every edit must trace to a validated claim from the latest pass or to a regression introduced by a prior loop fix. The loop is not permission to refactor broadly.
+</loop_policy>
 
 <workflow>
-1. **Establish scope**
-   - Read the user's target: current branch, staged diff, PR, explicit files, or named behavior.
-   - Check `git status --short` before edits and preserve unrelated work.
-   - Record the baseline changed files and any user constraints.
-
-2. **Run Thermos cycle**
-   - Apply the `thermos` skill to the current scope.
-   - Read and apply domain skills whose domains match the changed files or prior findings.
-   - Include the active domain skill list in the Thermos reviewer prompt/context.
-   - Use three independent Thermos subagents when available.
-   - Synthesize only actionable, evidence-backed findings from changed code.
-
-3. **Decide whether to stop**
-   - If all three Thermos agents report no actionable findings, run final verification and stop.
-   - If all findings are unsupported or out of scope, explain why and stop after verification.
-   - If findings need user decisions, ask for those decisions before editing.
-
-4. **Convert findings to adversarial claims**
-   - Number each actionable finding as a claim with alleged problem, affected area, evidence, and risk.
-
-5. **Address claims**
-   - Apply `address-adversarial-review`.
-   - Validate claims against the active domain skills and repo conventions.
-   - Fix only claims marked agreed or partially agreed.
-
-6. **Verify current cycle**
-   - Run focused tests for behavior touched by the fixes.
-   - Run broader checks only when the fix touches shared behavior or cross-cutting contracts.
-   - Record commands and results.
-
-7. **Repeat**
-   - Increment the cycle count.
-   - Re-run Thermos on the updated scope.
-   - Include previous cycle findings in context so recurring issues can be detected.
-   - Stop when clean, blocked, or the cycle cap is reached.
-     </workflow>
+1. **Establish scope.** Identify the target: current branch, staged diff, PR, or explicit files. Run `git status --short`, record the baseline changed files, and preserve unrelated in-flight work.
+2. **Review.** Launch the three reviewers in parallel with the scope package. Synthesize their returns: dedupe across reviewers, weight overlapping findings more heavily, and discard findings that are unsupported or outside the scope.
+3. **Stop check.** If synthesis yields nothing actionable, run final verification and stop. If any finding needs a user decision, ask before editing.
+4. **Convert and address.** Number each remaining finding as an adversarial claim — alleged problem, affected area, evidence, risk — then apply `address-adversarial-review`. Fix only claims marked agreed or partially agreed.
+5. **Verify.** Run the narrowest tests covering the fixed behavior; broaden only when a fix touches shared contracts. Record commands and results.
+6. **Repeat.** Increment the cycle count and re-review the updated diff, passing prior dispositions forward.
+</workflow>
 
 <output_format>
-During the loop, keep a compact cycle ledger:
+Keep a compact ledger during the loop:
 
 ```markdown
-Cycle 1:
+Cycle N:
 
-- Thermos agents: [3 clean | findings by agent]
-- Thermos findings: [deduped count and short labels]
-- Claims fixed: [count and short labels]
-- Claims rejected: [count and short labels]
-- Verification: [commands/results]
+- Reviewers: [3 clean | findings per reviewer]
+- Synthesized findings: [count and short labels]
+- Claims fixed / rejected / deferred: [counts and short labels]
+- Verification: [commands and results]
 - Next: [re-review | user decision | stop]
 ```
 
@@ -152,9 +107,7 @@ Final response:
 ```markdown
 Review loop complete.
 
-Result:
-
-- [Clean | Blocked | Cycle cap reached]
+Result: [Clean | Blocked | Cycle cap reached]
 
 Cycles:
 
@@ -173,26 +126,17 @@ Remaining:
 
 - [none | user decisions | residual risks | skipped checks]
 ```
-
 </output_format>
 
 <anti_patterns>
 
-- Do not claim the branch is clean without a fresh three-agent Thermos pass after the last fix.
-- Do not blindly implement Thermos findings without adversarial-review validation.
-- Do not keep looping indefinitely; honor the cycle cap.
-- Do not allow code-quality review to become cosmetic nitpicking.
-- Do not hide disagreed claims or recurring findings.
-- Do not revert unrelated user work while iterating.
-- Do not launch Thermos review agents with `generalPurpose` or `explore` subagent types.
+- Do not declare the scope clean without a fresh three-reviewer pass after the last edit.
+- Do not fix a finding that has not passed adversarial-review validation.
+- Do not hide rejected or recurring claims in vague summaries.
+- Do not let the quality reviewer's findings turn into cosmetic nitpicking.
+- Do not revert or touch unrelated user work while iterating.
   </anti_patterns>
 
 <success_criteria>
-The skill succeeds when:
-
-- The loop scope and cycle cap are explicit.
-- Each Thermos cycle has three independent agents that each use `thermos`, with correctness/security and code-quality review pressure represented in the synthesis.
-- Each actionable finding becomes an adversarial-review claim with a disposition.
-- Valid claims are fixed and verified.
-- A final fresh three-agent Thermos pass finds no actionable issues, or the remaining blocker is clearly reported.
-  </success_criteria>
+The skill succeeds when the scope and cycle cap are explicit, every cycle ran three bounded reviewers whose findings each received a claim disposition, validated claims were fixed and verified, and either a fresh three-reviewer pass found nothing actionable or the blocker is clearly reported.
+</success_criteria>
